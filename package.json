@@ -1,0 +1,7 @@
+{
+  "name": "playlist-spindle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playlist — a curated character queue for Lumiverse (Spindle extension)",
+  "license": "MIT"
+}

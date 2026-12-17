@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "name": "Playlist",
+  "identifier": "playlist",
+  "author": "CJ",
+  "github": "https://github.com/CloudCompile/playlist-spindle",
+  "homepage": "https://github.com/CloudCompile/playlist-spindle",
+  "description": "A curated queue of characters you are actively playing, with next-up and one-click resume.",
+  "permissions": ["chats", "characters"],
+  "entry_backend": "dist/backend.js",
+  "entry_frontend": "dist/frontend.js",
+  "minimum_lumiverse_version": "0.1.0"
+}
