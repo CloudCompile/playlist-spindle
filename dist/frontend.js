@@ -9,8 +9,7 @@ const STYLES = `
 .pl-btn:hover { background: var(--lumiverse-fill); }
 .pl-btn-primary { background: var(--lumiverse-accent, var(--lumiverse-fill)); border-color: var(--lumiverse-accent, var(--lumiverse-border)); font-weight: 600; }
 .pl-btn:disabled { opacity: 0.5; cursor: default; }
-.pl-search { display: flex; gap: 6px; }
-.pl-search input { flex: 1; padding: 6px 10px; background: var(--lumiverse-fill); border: 1px solid var(--lumiverse-border); border-radius: var(--lumiverse-radius); color: var(--lumiverse-text); font-size: 12px; }
+.pl-search input { width: 100%; padding: 6px 10px; background: var(--lumiverse-fill); border: 1px solid var(--lumiverse-border); border-radius: var(--lumiverse-radius); color: var(--lumiverse-text); font-size: 12px; box-sizing: border-box; }
 .pl-results { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--lumiverse-border); border-radius: var(--lumiverse-radius); overflow: hidden; }
 .pl-result { display: flex; align-items: center; gap: 8px; padding: 5px 8px; background: var(--lumiverse-fill-subtle); cursor: pointer; }
 .pl-result:hover { background: var(--lumiverse-fill); }
@@ -39,7 +38,6 @@ function el(tag, props, children) {
       if (value === null || value === undefined) continue;
       if (key === 'class') node.className = value;
       else if (key === 'text') node.textContent = value;
-      else if (key === 'html') node.innerHTML = value;
       else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2).toLowerCase(), value);
       else node.setAttribute(key, value);
     }
@@ -56,6 +54,19 @@ function relativeTime(seconds) {
   if (delta < 86400) return Math.floor(delta / 3600) + 'h ago';
   if (delta < 604800) return Math.floor(delta / 86400) + 'd ago';
   return new Date(seconds * 1000).toLocaleDateString();
+}
+
+function avatarNode(item) {
+  const label = (item.nickname || item.name || '?').slice(0, 1).toUpperCase();
+  if (!item.avatarUrl) return el('div', { class: 'pl-avatar-fallback', text: label });
+  const img = el('img', { class: 'pl-avatar', src: item.avatarUrl, alt: '' });
+  img.addEventListener('error', () => { img.replaceWith(el('div', { class: 'pl-avatar-fallback', text: label })); });
+  return img;
+}
+
+function displayLabel(item) {
+  if (item.nickname && item.nickname !== item.name) return item.nickname + ' · ' + item.name;
+  return item.name;
 }
 
 export function setup(ctx) {
@@ -75,13 +86,24 @@ export function setup(ctx) {
   let searchResults = [];
   let busy = false;
 
+  // Persistent chrome: only the list and results are rebuilt on each render, so
+  // the search box keeps its text and focus across refreshes.
   const root = el('div', { class: 'pl-root' });
+  const nextButton = el('button', { class: 'pl-btn pl-btn-primary', text: 'Queue empty' });
+  const head = el('div', { class: 'pl-head' }, [el('div', { class: 'pl-title', text: 'Playlist' }), nextButton]);
+  const warnBox = el('div');
+  const searchInput = el('input', { type: 'search', placeholder: 'Add a character…' });
+  const searchWrap = el('div', { class: 'pl-search' }, [searchInput]);
+  const resultsBox = el('div');
+  const listBox = el('div', { class: 'pl-list' });
+  const foot = el('div', { class: 'pl-foot' });
+  [[head], [warnBox], [searchWrap], [resultsBox], [listBox], [foot]].forEach(([node]) => node && root.appendChild(node));
   tab.root.appendChild(root);
 
   function ask(type, payload) {
     return new Promise((resolve, reject) => {
       const requestId = ctx.uuid.v4();
-      pending.set(requestId, { resolve, reject });
+      pending.set(requestId, { resolve, reject, at: Date.now() });
       ctx.sendToBackend(Object.assign({ type, requestId }, payload || {}));
       setTimeout(() => {
         if (pending.has(requestId)) {
@@ -101,17 +123,6 @@ export function setup(ctx) {
     }
   }
 
-  function renderMissing() {
-    const names = state.missingPermissions.map(p => (p === 'chats' ? 'Chats' : 'Characters')).join(' and ');
-    return el('div', { class: 'pl-warn' }, [
-      el('div', { text: 'Playlist needs the ' + names + ' permission.' }),
-      el('div', {
-        class: 'pl-sub',
-        text: 'Grant it in Extensions → Playlist → Permissions, then reopen this tab.',
-      }),
-    ]);
-  }
-
   function nextItem() {
     const unstarted = state.items.find(item => !item.lastChatAt);
     if (unstarted) return unstarted;
@@ -126,135 +137,75 @@ export function setup(ctx) {
     else navigate('/characters/' + item.characterId);
   }
 
-  function renderItem(item, index, nextId) {
-    const avatar = item.avatarUrl
-      ? el('img', { class: 'pl-avatar', src: item.avatarUrl, alt: '' })
-      : el('div', { class: 'pl-avatar-fallback', text: (item.nickname || item.name || '?').slice(0, 1).toUpperCase() });
-
-    const label = item.nickname && item.nickname !== item.name ? item.nickname + ' · ' + item.name : item.name;
-
+  function renderItem(item, nextId) {
+    const sub = item.chatId
+      ? relativeTime(item.lastChatAt) + (item.chatCount > 1 ? ' · ' + item.chatCount + ' chats' : '')
+      : 'not started';
     return el('div', { class: 'pl-item' + (item.characterId === nextId ? ' is-next' : '') }, [
-      avatar,
+      avatarNode(item),
       el('div', { class: 'pl-meta' }, [
-        el('div', { class: 'pl-name', text: label, title: label }),
-        el('div', {
-          class: 'pl-sub',
-          text: (item.chatId ? relativeTime(item.lastChatAt) : 'not started') +
-            (item.chatCount > 1 ? ' · ' + item.chatCount + ' chats' : ''),
-        }),
+        el('div', { class: 'pl-name', text: displayLabel(item), title: displayLabel(item) }),
+        el('div', { class: 'pl-sub', text: sub }),
       ]),
       el('div', { class: 'pl-actions' }, [
-        el('button', {
-          class: 'pl-icon',
-          title: 'Move up',
-          text: '↑',
-          onclick: () => mutate('playlist:move', { characterId: item.characterId, delta: -1 }),
-        }),
-        el('button', {
-          class: 'pl-icon',
-          title: 'Move down',
-          text: '↓',
-          onclick: () => mutate('playlist:move', { characterId: item.characterId, delta: 1 }),
-        }),
-        el('button', {
-          class: 'pl-icon',
-          title: 'Archive (finished)',
-          text: '✓',
-          onclick: () => mutate('playlist:done', { characterId: item.characterId }),
-        }),
-        el('button', {
-          class: 'pl-icon',
-          title: 'Remove',
-          text: '×',
-          onclick: () => mutate('playlist:remove', { characterId: item.characterId }),
-        }),
-        el('button', {
-          class: 'pl-btn pl-btn-primary',
-          text: item.chatId ? 'Resume' : 'Start',
-          onclick: () => resume(item),
-        }),
+        el('button', { class: 'pl-icon', title: 'Move up', text: '↑', onclick: () => mutate('playlist:move', { characterId: item.characterId, delta: -1 }) }),
+        el('button', { class: 'pl-icon', title: 'Move down', text: '↓', onclick: () => mutate('playlist:move', { characterId: item.characterId, delta: 1 }) }),
+        el('button', { class: 'pl-icon', title: 'Archive (finished)', text: '✓', onclick: () => mutate('playlist:done', { characterId: item.characterId }) }),
+        el('button', { class: 'pl-icon', title: 'Remove', text: '×', onclick: () => mutate('playlist:remove', { characterId: item.characterId }) }),
+        el('button', { class: 'pl-btn pl-btn-primary', text: item.chatId ? 'Resume' : 'Start', onclick: () => resume(item) }),
       ]),
     ]);
   }
 
-  function render() {
-    root.textContent = '';
-    const next = nextItem();
-
-    const nextButton = el('button', {
-      class: 'pl-btn pl-btn-primary',
-      disabled: !next || busy ? '' : null,
-      text: next ? 'Next up: ' + (next.nickname || next.name) : 'Queue empty',
-      onclick: () => next && resume(next),
-    });
-    if (!next || busy) nextButton.setAttribute('disabled', '');
-
-    root.appendChild(el('div', { class: 'pl-head' }, [
-      el('div', { class: 'pl-title', text: 'Playlist' }),
-      nextButton,
+  function renderResults() {
+    resultsBox.textContent = '';
+    if (!searchResults.length) return;
+    const rows = searchResults.map(card => el('div', {
+      class: 'pl-result',
+      onclick: async () => {
+        searchResults = [];
+        searchInput.value = '';
+        await mutate('playlist:add', { characterId: card.id });
+      },
+    }, [
+      avatarNode(card),
+      el('div', { class: 'pl-meta' }, [el('div', { class: 'pl-name', text: displayLabel(card) })]),
     ]));
+    resultsBox.appendChild(el('div', { class: 'pl-results' }, rows));
+  }
 
-    if (state.missingPermissions && state.missingPermissions.length) {
-      root.appendChild(renderMissing());
+  function render() {
+    const next = nextItem();
+    nextButton.textContent = next ? 'Next up: ' + (next.nickname || next.name) : 'Queue empty';
+    nextButton.disabled = !next || busy;
+    nextButton.onclick = () => next && resume(next);
+
+    warnBox.textContent = '';
+    const missing = state.missingPermissions || [];
+    if (missing.length) {
+      const names = missing.map(p => (p === 'chats' ? 'Chats' : 'Characters')).join(' and ');
+      warnBox.appendChild(el('div', { class: 'pl-warn' }, [
+        el('div', { text: 'Playlist needs the ' + names + ' permission.' }),
+        el('div', { class: 'pl-sub', text: 'Grant it in Extensions → Playlist → Permissions, then reopen this tab.' }),
+      ]));
+      searchWrap.style.display = 'none';
+      listBox.textContent = '';
+      foot.textContent = '';
       return;
     }
+    searchWrap.style.display = '';
 
-    const input = el('input', { type: 'search', placeholder: 'Add a character…' });
-    let debounce = null;
-    input.addEventListener('input', () => {
-      clearTimeout(debounce);
-      const query = input.value.trim();
-      if (!query) { searchResults = []; renderResults(); return; }
-      debounce = setTimeout(async () => {
-        try {
-          const res = await ask('playlist:search', { query });
-          searchResults = res.results || [];
-          renderResults();
-        } catch { /* ignore */ }
-      }, 220);
-    });
-
-    const resultsBox = el('div');
-    root.appendChild(el('div', { class: 'pl-search' }, [input]));
-    root.appendChild(resultsBox);
-
-    function renderResults() {
-      resultsBox.textContent = '';
-      if (!searchResults.length) return;
-      const rows = searchResults.map(card => {
-        const avatar = card.avatarUrl
-          ? el('img', { class: 'pl-avatar', src: card.avatarUrl, alt: '' })
-          : el('div', { class: 'pl-avatar-fallback', text: (card.nickname || card.name || '?').slice(0, 1).toUpperCase() });
-        const label = card.nickname && card.nickname !== card.name ? card.nickname + ' · ' + card.name : card.name;
-        return el('div', {
-          class: 'pl-result',
-          onclick: async () => {
-            await mutate('playlist:add', { characterId: card.id });
-            searchResults = [];
-            input.value = '';
-            render();
-          },
-        }, [avatar, el('div', { class: 'pl-meta' }, [el('div', { class: 'pl-name', text: label })])]);
-      });
-      resultsBox.appendChild(el('div', { class: 'pl-results' }, rows));
-    }
-
-    const list = el('div', { class: 'pl-list' });
+    listBox.textContent = '';
     if (!state.items.length) {
-      list.appendChild(el('div', {
-        class: 'pl-empty',
-        text: 'Nothing queued yet. Search above to add the characters you are playing.',
-      }));
+      listBox.appendChild(el('div', { class: 'pl-empty', text: 'Nothing queued yet. Search above to add the characters you are playing.' }));
     } else {
-      state.items.forEach((item, index) => list.appendChild(renderItem(item, index, next ? next.characterId : null)));
+      state.items.forEach(item => listBox.appendChild(renderItem(item, next ? next.characterId : null)));
     }
-    root.appendChild(list);
 
-    if (state.doneCount) {
-      root.appendChild(el('div', { class: 'pl-foot' }, [
-        el('span', { text: state.doneCount + ' archived' }),
-        el('span', { text: state.items.length + ' in rotation' }),
-      ]));
+    foot.textContent = '';
+    if (state.items.length || state.doneCount) {
+      foot.appendChild(el('span', { text: state.doneCount + ' archived' }));
+      foot.appendChild(el('span', { text: state.items.length + ' in rotation' }));
     }
   }
 
@@ -266,12 +217,26 @@ export function setup(ctx) {
       state = res.state || state;
       tab.setBadge(state.items.length ? String(state.items.length) : null);
     } catch (err) {
-      ctx.toast ? ctx.toast.error(err.message) : console.error(err);
+      if (ctx.toast && ctx.toast.error) ctx.toast.error(err.message);
     } finally {
       busy = false;
       render();
     }
   }
+
+  let debounce = null;
+  searchInput.addEventListener('input', () => {
+    clearTimeout(debounce);
+    const query = searchInput.value.trim();
+    if (!query) { searchResults = []; renderResults(); return; }
+    debounce = setTimeout(async () => {
+      try {
+        const res = await ask('playlist:search', { query });
+        searchResults = res.results || [];
+        renderResults();
+      } catch { /* search is best-effort */ }
+    }, 220);
+  });
 
   const unsub = ctx.onBackendMessage((payload) => {
     if (!payload || !payload.requestId) return;
@@ -283,25 +248,20 @@ export function setup(ctx) {
   });
 
   render();
-  ask('playlist:get')
-    .then(res => {
-      state = res.state || state;
-      tab.setBadge(state.items.length ? String(state.items.length) : null);
-      render();
-    })
-    .catch(err => {
-      root.appendChild(el('div', { class: 'pl-warn', text: 'Could not load playlist: ' + err.message }));
-    });
-
-  const unsubActivate = tab.onActivate(() => {
-    ask('playlist:get').then(res => {
-      state = res.state || state;
-      tab.setBadge(state.items.length ? String(state.items.length) : null);
-      render();
-    }).catch(() => {});
+  const refresh = () => ask('playlist:get').then(res => {
+    state = res.state || state;
+    tab.setBadge(state.items.length ? String(state.items.length) : null);
+    render();
+  }).catch(err => {
+    warnBox.textContent = '';
+    warnBox.appendChild(el('div', { class: 'pl-warn', text: 'Could not load playlist: ' + err.message }));
   });
 
+  refresh();
+  const unsubActivate = tab.onActivate(() => { refresh(); });
+
   return () => {
+    clearTimeout(debounce);
     for (const [, waiter] of pending) waiter.reject(new Error('Extension unloaded'));
     pending.clear();
     unsubActivate();

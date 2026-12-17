@@ -1,7 +1,10 @@
 {
   "name": "playlist-spindle",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
-  "description": "Playlist — a curated character queue for Lumiverse (Spindle extension)",
-  "license": "MIT"
+  "description": "Playlist \u2014 a curated character queue for Lumiverse (Spindle extension)",
+  "license": "MIT",
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
 }

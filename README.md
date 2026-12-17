@@ -32,3 +32,14 @@ dist/frontend.js  drawer tab UI
 
 `dist/` is committed, so the host installs the built files directly without a
 build step.
+
+## Dev harness
+
+`dev/harness.mjs` loads `dist/backend.js` and `dist/frontend.js` into jsdom with a
+stub `ctx`/`spindle`, wiring them to a live instance so the queue, search, resume
+targets and archive all run against real characters and chats:
+
+```bash
+bun add -d jsdom
+LUMI_TOKEN=<watcher token> node dev/harness.mjs
+```

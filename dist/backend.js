@@ -27,33 +27,38 @@ function missingPermissions() {
   return missing;
 }
 
-async function snapshotCharacters() {
-  const res = await spindle.characters.list({ limit: 200 });
-  return new Map((res.data || []).map(c => [c.id, c]));
+function withConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  async function run() {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await worker(items[index], index);
+    }
+  }
+  const runners = [];
+  for (let i = 0; i < Math.min(limit, items.length); i++) runners.push(run());
+  return Promise.all(runners).then(() => results);
 }
 
-async function snapshotChats() {
-  const res = await spindle.chats.list({ limit: 200 });
-  const latest = new Map();
-  const counts = new Map();
-  for (const chat of res.data || []) {
-    counts.set(chat.character_id, (counts.get(chat.character_id) || 0) + 1);
-    const prev = latest.get(chat.character_id);
-    if (!prev || chat.updated_at > prev.updated_at) latest.set(chat.character_id, chat);
-  }
-  return { latest, counts };
-}
+// Every card is resolved by id and every latest chat by characterId, so a
+// library larger than one page never produces "(deleted card)" rows.
+async function enrich(entries) {
+  return withConcurrency(entries, 6, async entry => {
+    let card = null;
+    try { card = await spindle.characters.get(entry.characterId); } catch { card = null; }
 
-async function buildState(userId) {
-  const store = await load(userId);
-  const missing = missingPermissions();
-  if (missing.length) {
-    return { items: [], doneCount: store.done.length, missingPermissions: missing };
-  }
-  const [chars, chats] = await Promise.all([snapshotCharacters(), snapshotChats()]);
-  const items = store.items.map(entry => {
-    const card = chars.get(entry.characterId);
-    const chat = chats.latest.get(entry.characterId);
+    let chat = null;
+    let chatCount = 0;
+    try {
+      const res = await spindle.chats.list({ characterId: entry.characterId, limit: 50 });
+      const chats = res.data || [];
+      chatCount = typeof res.total === 'number' ? res.total : chats.length;
+      for (const candidate of chats) {
+        if (!chat || candidate.updated_at > chat.updated_at) chat = candidate;
+      }
+    } catch { /* leave the row unstarted */ }
+
     return {
       characterId: entry.characterId,
       addedAt: entry.addedAt || null,
@@ -62,10 +67,18 @@ async function buildState(userId) {
       avatarUrl: card ? card.avatar_url || null : null,
       chatId: chat ? chat.id : null,
       lastChatAt: chat ? chat.updated_at : null,
-      chatCount: chats.counts.get(entry.characterId) || 0,
+      chatCount,
     };
   });
-  return { items, doneCount: store.done.length, missingPermissions: [] };
+}
+
+async function buildState(userId) {
+  const store = await load(userId);
+  const missing = missingPermissions();
+  if (missing.length) {
+    return { items: [], doneCount: store.done.length, missingPermissions: missing };
+  }
+  return { items: await enrich(store.items), doneCount: store.done.length, missingPermissions: [] };
 }
 
 function reply(userId, requestId, body) {
