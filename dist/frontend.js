@@ -25,6 +25,7 @@ const STYLES = `
 .pl-icon { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--lumiverse-border); background: transparent; color: var(--lumiverse-text-muted); cursor: pointer; font-size: 11px; line-height: 1; }
 .pl-icon:hover { color: var(--lumiverse-text); background: var(--lumiverse-fill); }
 .pl-empty { color: var(--lumiverse-text-muted); font-size: 12px; padding: 12px; text-align: center; border: 1px dashed var(--lumiverse-border); border-radius: var(--lumiverse-radius); }
+.pl-icon-danger { color: #fff; background: #b42318; border-color: #b42318; font-weight: 600; }
 .pl-warn { color: var(--lumiverse-text); font-size: 12px; padding: 10px; border: 1px solid var(--lumiverse-border); border-radius: var(--lumiverse-radius); background: var(--lumiverse-fill-subtle); }
 .pl-foot { color: var(--lumiverse-text-muted); font-size: 11px; display: flex; justify-content: space-between; }
 `;
@@ -137,11 +138,31 @@ export function setup(ctx) {
     else navigate('/characters/' + item.characterId);
   }
 
+  let pendingDelete = null;
+
+  function deleteCard(item, button) {
+    if (pendingDelete !== item.characterId) {
+      pendingDelete = item.characterId;
+      button.textContent = 'Confirm?';
+      button.classList.add('pl-icon-danger');
+      setTimeout(() => {
+        if (pendingDelete === item.characterId) {
+          pendingDelete = null;
+          button.textContent = '🗑';
+          button.classList.remove('pl-icon-danger');
+        }
+      }, 4000);
+      return;
+    }
+    pendingDelete = null;
+    mutate('playlist:delete', { characterId: item.characterId });
+  }
+
   function renderItem(item, nextId) {
     const sub = item.chatId
       ? relativeTime(item.lastChatAt) + (item.chatCount > 1 ? ' · ' + item.chatCount + ' chats' : '')
       : 'not started';
-    return el('div', { class: 'pl-item' + (item.characterId === nextId ? ' is-next' : '') }, [
+    return el('div', { class: 'pl-item' + (item.characterId === nextId ? ' is-next' : ''), 'data-character-id': item.characterId }, [
       avatarNode(item),
       el('div', { class: 'pl-meta' }, [
         el('div', { class: 'pl-name', text: displayLabel(item), title: displayLabel(item) }),
@@ -151,7 +172,13 @@ export function setup(ctx) {
         el('button', { class: 'pl-icon', title: 'Move up', text: '↑', onclick: () => mutate('playlist:move', { characterId: item.characterId, delta: -1 }) }),
         el('button', { class: 'pl-icon', title: 'Move down', text: '↓', onclick: () => mutate('playlist:move', { characterId: item.characterId, delta: 1 }) }),
         el('button', { class: 'pl-icon', title: 'Archive (finished)', text: '✓', onclick: () => mutate('playlist:done', { characterId: item.characterId }) }),
-        el('button', { class: 'pl-icon', title: 'Remove', text: '×', onclick: () => mutate('playlist:remove', { characterId: item.characterId }) }),
+        el('button', { class: 'pl-icon', title: 'Remove from queue', text: '×', onclick: () => mutate('playlist:remove', { characterId: item.characterId }) }),
+        el('button', {
+          class: 'pl-icon',
+          title: 'Delete this card from Lumiverse',
+          text: '🗑',
+          onclick: (event) => deleteCard(item, event.currentTarget),
+        }),
         el('button', { class: 'pl-btn pl-btn-primary', text: item.chatId ? 'Resume' : 'Start', onclick: () => resume(item) }),
       ]),
     ]);

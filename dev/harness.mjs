@@ -15,6 +15,7 @@ globalThis.PopStateEvent = dom.window.PopStateEvent;
 globalThis.HTMLElement = dom.window.HTMLElement;
 
 const storage = new Map();
+globalThis.__deleted = [];
 const withAvatar = (c) => ({ ...c, avatar_url: c.avatar_path ? `/api/v1/characters/${c.id}/avatar` : null });
 let backendHandler = null;
 let frontendHandler = null;
@@ -31,6 +32,8 @@ globalThis.spindle = {
       const data = Array.isArray(rows) ? rows : rows.data || [];
       return { data: data.map(withAvatar), total: data.length };
     },
+    deleted: [],
+    delete: async (id) => { globalThis.__deleted.push(id); return true; },
     get: async (id) => {
       const res = await api(`/characters/${id}`);
       const card = res.character || res;
@@ -140,6 +143,20 @@ archive.click();
 await tick(900);
 say(tab.root.querySelectorAll('.pl-item').length === 1, 'archive removes just that row');
 say(storage.get('playlist.json')?.done?.length === 1, 'archive recorded in history');
+
+// Delete-from-queue button (deletes the card after a confirm click)
+const remaining = tab.root.querySelector('.pl-item');
+const trash = [...remaining.querySelectorAll('button')].find(b => b.textContent === '🗑');
+say(!!trash, 'delete button present on the row');
+trash.click();
+await tick(120);
+say(trash.textContent === 'Confirm?', 'first click arms the delete');
+trash.click();
+await tick(900);
+const targetId = remaining.getAttribute('data-character-id');
+say(globalThis.__deleted.length === 1 && globalThis.__deleted[0] === targetId, `delete targets the clicked row (${targetId})`);
+say(tab.root.querySelectorAll('.pl-item').length === 0, 'deleted card leaves the queue');
+say((storage.get('playlist.json')?.items || []).length === 0, 'queue storage no longer holds it');
 
 cleanup();
 say(tab.destroyed, 'cleanup destroys the tab');

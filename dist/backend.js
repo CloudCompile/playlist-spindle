@@ -168,6 +168,19 @@ spindle.onFrontendMessage(async (payload, userId) => {
       return;
     }
 
+    if (type === 'playlist:delete') {
+      const characterId = String(payload.characterId || '');
+      if (!characterId) throw new Error('characterId is required');
+      if (!spindle.permissions.has('characters')) throw new Error('The Characters permission is required to delete a card');
+      await spindle.characters.delete(characterId);
+      const store = await load(userId);
+      store.items = store.items.filter(it => it.characterId !== characterId);
+      store.done = store.done.filter(it => it.characterId !== characterId);
+      await save(userId, store);
+      reply(userId, requestId, { type: 'playlist:state', state: await buildState(userId), deleted: characterId });
+      return;
+    }
+
     if (type === 'playlist:reset') {
       await save(userId, { items: [], done: [] });
       reply(userId, requestId, { type: 'playlist:state', state: await buildState(userId) });
