@@ -133,9 +133,30 @@ export function setup(ctx) {
     }, null);
   }
 
+  // A card with no chat yet should open a conversation, not its profile page.
+  async function startChat(item) {
+    try {
+      const res = await fetch('/api/v1/chats', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ character_id: item.characterId }),
+      });
+      if (res.ok) {
+        const payload = await res.json();
+        const chatId = (payload && payload.chat ? payload.chat.id : payload && payload.id) || null;
+        if (chatId) {
+          navigate('/chat/' + chatId);
+          return;
+        }
+      }
+    } catch { /* fall through to the profile page */ }
+    navigate('/characters/' + item.characterId);
+  }
+
   function resume(item) {
     if (item.chatId) navigate('/chat/' + item.chatId);
-    else navigate('/characters/' + item.characterId);
+    else startChat(item);
   }
 
   let pendingDelete = null;

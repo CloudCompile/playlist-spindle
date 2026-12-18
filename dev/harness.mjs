@@ -78,6 +78,14 @@ const ctx = {
   toast: { error: (m) => console.log('  [toast]', m) },
 };
 
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (typeof url === 'string' && url.endsWith('/api/v1/chats') && init && init.method === 'POST') {
+    return { ok: true, json: async () => ({ id: 'chat-created-1', character_id: JSON.parse(init.body).character_id }) };
+  }
+  return realFetch(url, init);
+};
+
 const mod = await import('./dist/frontend.js');
 const cleanup = mod.setup(ctx);
 const tick = (ms = 60) => new Promise(r => setTimeout(r, ms));
@@ -97,13 +105,14 @@ await tick(1200);
 const results = [...tab.root.querySelectorAll('.pl-result')];
 say(results.length > 0, `search returned ${results.length} result(s)`);
 const first = results.find(r => /cheated on your bully/i.test(r.textContent)) || results[0];
+const clickedLabel = first.querySelector('.pl-name')?.textContent || '';
 first.click();
 await tick(900);
 
 say(storage.get('playlist.json')?.items?.length === 1, 'item persisted to user storage');
 say(tab.badge === '1', 'tab badge shows queue size');
 const row = tab.root.querySelector('.pl-item');
-say(!!row && /Claire/.test(row.textContent), 'queue row shows the card: ' + (row ? row.querySelector('.pl-name').textContent : 'none'));
+say(!!row && row.textContent.includes(clickedLabel.split(' · ').pop()), 'queue row shows the clicked card: ' + (row ? row.querySelector('.pl-name').textContent : 'none') + ' (clicked: ' + clickedLabel + ')');
 say(/not started|ago|just now/.test(row.textContent), 'row shows chat state');
 
 // Next up + resume
@@ -113,7 +122,7 @@ const resumeBtn = [...row.querySelectorAll('button')].find(b => /Resume|Start/.t
 resumeBtn.click();
 await tick(120);
 const path = dom.window.location.pathname;
-say(/^\/(chat|characters)\/[0-9a-f-]{36}$/.test(path), `start/resume navigates to ${path}`);
+say(path === '/chat/chat-created-1', `Start creates a chat and opens it: ${path}`);
 
 // Chat-backed card: seed straight through the backend, then refresh on activate
 const withChatId = '088c1138-5120-43b0-8b58-3ab844b4b86d'; // "You cheated on your bully", has a chat
