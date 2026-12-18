@@ -43,15 +43,16 @@ function withConcurrency(items, limit, worker) {
 
 // Every card is resolved by id and every latest chat by characterId, so a
 // library larger than one page never produces "(deleted card)" rows.
-async function enrich(entries) {
+async function enrich(entries, userId) {
   return withConcurrency(entries, 6, async entry => {
     let card = null;
-    try { card = await spindle.characters.get(entry.characterId); } catch { card = null; }
+    let cardError = null;
+    try { card = await spindle.characters.get(entry.characterId, userId); } catch (err) { cardError = String(err && err.message ? err.message : err); }
 
     let chat = null;
     let chatCount = 0;
     try {
-      const res = await spindle.chats.list({ characterId: entry.characterId, limit: 50 });
+      const res = await spindle.chats.list({ characterId: entry.characterId, limit: 50, userId });
       const chats = res.data || [];
       chatCount = typeof res.total === 'number' ? res.total : chats.length;
       for (const candidate of chats) {
@@ -62,7 +63,7 @@ async function enrich(entries) {
     return {
       characterId: entry.characterId,
       addedAt: entry.addedAt || null,
-      name: card ? card.name : '(deleted card)',
+      name: card ? card.name : (cardError ? '(unavailable: ' + cardError.slice(0, 60) + ')' : '(deleted card)'),
       nickname: (card && card.extensions && card.extensions.alternate_character_name) || null,
       avatarUrl: card ? card.avatar_url || null : null,
       chatId: chat ? chat.id : null,
@@ -78,7 +79,10 @@ async function buildState(userId) {
   if (missing.length) {
     return { items: [], doneCount: store.done.length, missingPermissions: missing };
   }
-  return { items: await enrich(store.items), doneCount: store.done.length, missingPermissions: [] };
+  const items = await enrich(store.items, userId);
+  const named = items.filter(it => it.name && !it.name.startsWith('(')).length;
+  spindle.log.info('state: ' + items.length + ' items, ' + named + ' named' + (named < items.length && items.length ? ' (' + items[0].name + ')' : ''));
+  return { items, doneCount: store.done.length, missingPermissions: [] };
 }
 
 function reply(userId, requestId, body) {
@@ -149,10 +153,10 @@ spindle.onFrontendMessage(async (payload, userId) => {
       }
       let results = [];
       try {
-        const res = await spindle.characters.list({ search: query, limit: 20 });
+        const res = await spindle.characters.list({ search: query, limit: 20, userId });
         results = res.data || [];
       } catch {
-        const res = await spindle.characters.list({ limit: 200 });
+        const res = await spindle.characters.list({ limit: 200, userId });
         const needle = query.toLowerCase();
         results = (res.data || []).filter(c => String(c.name || '').toLowerCase().includes(needle)).slice(0, 20);
       }
@@ -172,7 +176,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
       const characterId = String(payload.characterId || '');
       if (!characterId) throw new Error('characterId is required');
       if (!spindle.permissions.has('characters')) throw new Error('The Characters permission is required to delete a card');
-      await spindle.characters.delete(characterId);
+      await spindle.characters.delete(characterId, userId);
       const store = await load(userId);
       store.items = store.items.filter(it => it.characterId !== characterId);
       store.done = store.done.filter(it => it.characterId !== characterId);
