@@ -19,6 +19,7 @@ globalThis.__deleted = [];
 const withAvatar = (c) => ({ ...c, avatar_url: c.avatar_path ? `/api/v1/characters/${c.id}/avatar` : null });
 let backendHandler = null;
 let frontendHandler = null;
+globalThis.__eventHandlers = {};
 
 globalThis.spindle = {
   userStorage: {
@@ -41,6 +42,11 @@ globalThis.spindle = {
     },
   },
   chats: {
+    get: async (chatId) => {
+      const rows = await api(`/chats?limit=200`);
+      const all = Array.isArray(rows) ? rows : rows.data || [];
+      return all.find(c => c.id === chatId) || null;
+    },
     list: async ({ limit = 50, characterId } = {}) => {
       const rows = await api(`/chats?limit=200`);
       const all = Array.isArray(rows) ? rows : rows.data || [];
@@ -74,8 +80,14 @@ const ctx = {
   },
   uuid: { v4: () => globalThis.crypto.randomUUID() },
   sendToBackend: (payload) => backendHandler(payload, 'user-1'),
+  events: {
+    on: (name, fn) => {
+      (globalThis.__eventHandlers[name] = globalThis.__eventHandlers[name] || []).push(fn);
+      return () => { globalThis.__eventHandlers[name] = (globalThis.__eventHandlers[name] || []).filter(f => f !== fn); };
+    },
+  },
   onBackendMessage: (fn) => { frontendHandler = fn; return () => {}; },
-  toast: { error: (m) => console.log('  [toast]', m) },
+  toast: { error: (m) => console.log('  [toast]', m), info: (m) => console.log('  [toast]', m) },
 };
 
 const realFetch = globalThis.fetch;
@@ -166,6 +178,62 @@ const targetId = remaining.getAttribute('data-character-id');
 say(globalThis.__deleted.length === 1 && globalThis.__deleted[0] === targetId, `delete targets the clicked row (${targetId})`);
 say(tab.root.querySelectorAll('.pl-item').length === 0, 'deleted card leaves the queue');
 say((storage.get('playlist.json')?.items || []).length === 0, 'queue storage no longer holds it');
+
+// ── Auto-advance after sending a message ───────────────────────────────────
+dom.window.history.pushState({}, '', '/');
+const emit = (payload) => (globalThis.__eventHandlers.MESSAGE_SENT || []).forEach(fn => fn(payload));
+
+storage.set('playlist.json', {
+  items: [
+    { characterId: '088c1138-5120-43b0-8b58-3ab844b4b86d', addedAt: 1 },
+    { characterId: 'ffc2a7b1-8f26-4779-ae19-71421eb3e8a2', addedAt: 2 },
+  ],
+  done: [],
+});
+tab.activateFns.forEach(fn => fn());
+await tick(1500);
+const autoRows = [...tab.root.querySelectorAll('.pl-item')];
+say(autoRows.length === 2, `auto-advance fixture: ${autoRows.length} rows queued`);
+const autoBtn = [...tab.root.querySelectorAll('button')].find(b => /Auto-next/.test(b.textContent));
+say(!!autoBtn && / on$/.test(autoBtn.textContent), 'auto-next toggle shows on by default');
+
+function stateItem(characterId) {
+  return (sawState?.items || []).find(it => it.characterId === characterId);
+}
+const firstItem = stateItem('088c1138-5120-43b0-8b58-3ab844b4b86d');
+const secondItem = stateItem('ffc2a7b1-8f26-4779-ae19-71421eb3e8a2');
+say(!!firstItem?.chatId && !!secondItem?.chatId, 'both fixture cards have chats');
+
+dom.window.history.pushState({}, '', '/chat/' + firstItem.chatId);
+emit({ chatId: firstItem.chatId, message: { is_user: false, role: 'assistant' } });
+await tick(1400);
+say(dom.window.location.pathname === '/chat/' + firstItem.chatId, 'an assistant message does not advance');
+
+emit({ chatId: firstItem.chatId, message: { is_user: true } });
+await tick(1400);
+say(dom.window.location.pathname === '/chat/' + secondItem.chatId, `a sent message advances to the next card: ${dom.window.location.pathname}`);
+
+// Wraps from the last card back to the first
+dom.window.history.pushState({}, '', '/chat/' + secondItem.chatId);
+emit({ chatId: secondItem.chatId, message: { is_user: true } });
+await tick(1400);
+say(dom.window.location.pathname === '/chat/' + firstItem.chatId, `advancing off the end wraps to the first card: ${dom.window.location.pathname}`);
+
+// Feed a chat outside the queue: no advance
+dom.window.history.pushState({}, '', '/chat/' + firstItem.chatId);
+emit({ chatId: 'not-a-queued-chat', message: { is_user: true } });
+await tick(1400);
+say(dom.window.location.pathname === '/chat/' + firstItem.chatId, 'a chat outside the queue does not advance');
+
+// Turning the toggle off stops the switching
+autoBtn.click();
+await tick(900);
+say(storage.get('playlist.json')?.settings?.autoAdvance === false, 'toggle persists autoNext=false');
+say(/ off$/.test(autoBtn.textContent), 'toggle now shows off');
+dom.window.history.pushState({}, '', '/chat/' + firstItem.chatId);
+emit({ chatId: firstItem.chatId, message: { is_user: true } });
+await tick(1400);
+say(dom.window.location.pathname === '/chat/' + firstItem.chatId, 'auto-next off leaves you in the chat');
 
 cleanup();
 say(tab.destroyed, 'cleanup destroys the tab');

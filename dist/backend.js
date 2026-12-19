@@ -4,10 +4,11 @@ const KEY = 'playlist.json';
 const MAX_ITEMS = 100;
 
 function normalize(data) {
-  if (!data || !Array.isArray(data.items)) return { items: [], done: [] };
+  if (!data || !Array.isArray(data.items)) return { items: [], done: [], settings: { autoAdvance: true } };
   return {
     items: data.items.filter(it => it && typeof it.characterId === 'string'),
     done: Array.isArray(data.done) ? data.done : [],
+    settings: { autoAdvance: !(data.settings && data.settings.autoAdvance === false) },
   };
 }
 
@@ -77,12 +78,12 @@ async function buildState(userId) {
   const store = await load(userId);
   const missing = missingPermissions();
   if (missing.length) {
-    return { items: [], doneCount: store.done.length, missingPermissions: missing };
+    return { items: [], doneCount: store.done.length, missingPermissions: missing, settings: store.settings };
   }
   const items = await enrich(store.items, userId);
   const named = items.filter(it => it.name && !it.name.startsWith('(')).length;
   spindle.log.info('state: ' + items.length + ' items, ' + named + ' named' + (named < items.length && items.length ? ' (' + items[0].name + ')' : ''));
-  return { items, doneCount: store.done.length, missingPermissions: [] };
+  return { items, doneCount: store.done.length, missingPermissions: [], settings: store.settings };
 }
 
 function reply(userId, requestId, body) {
@@ -145,6 +146,40 @@ spindle.onFrontendMessage(async (payload, userId) => {
       return;
     }
 
+    if (type === 'playlist:settings') {
+      const store = await load(userId);
+      if (payload.autoAdvance !== undefined) store.settings.autoAdvance = !!payload.autoAdvance;
+      await save(userId, store);
+      reply(userId, requestId, { type: 'playlist:state', state: await buildState(userId) });
+      return;
+    }
+
+    // Called after the user sends a message in a queued character's chat: work
+    // out which character comes next so the client can jump straight there.
+    if (type === 'playlist:advance') {
+      const chatId = String(payload.chatId || '');
+      const store = await load(userId);
+      if (!chatId || store.items.length < 2) {
+        reply(userId, requestId, { type: 'playlist:advance', characterId: null, next: null });
+        return;
+      }
+      let characterId = null;
+      try {
+        const chat = await spindle.chats.get(chatId, userId);
+        characterId = chat ? chat.character_id : null;
+      } catch { characterId = null; }
+      const index = characterId ? store.items.findIndex(it => it.characterId === characterId) : -1;
+      if (index === -1) {
+        reply(userId, requestId, { type: 'playlist:advance', characterId, next: null });
+        return;
+      }
+      const nextEntry = store.items[(index + 1) % store.items.length];
+      const [next] = await enrich([nextEntry], userId);
+      spindle.log.info('advance: ' + characterId + ' -> ' + nextEntry.characterId);
+      reply(userId, requestId, { type: 'playlist:advance', characterId, next });
+      return;
+    }
+
     if (type === 'playlist:search') {
       const query = String(payload.query || '').trim();
       if (!query) {
@@ -186,7 +221,7 @@ spindle.onFrontendMessage(async (payload, userId) => {
     }
 
     if (type === 'playlist:reset') {
-      await save(userId, { items: [], done: [] });
+      await save(userId, { items: [], done: [], settings: (await load(userId)).settings });
       reply(userId, requestId, { type: 'playlist:state', state: await buildState(userId) });
       return;
     }

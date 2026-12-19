@@ -83,7 +83,7 @@ export function setup(ctx) {
   });
 
   const pending = new Map();
-  let state = { items: [], missingPermissions: [], doneCount: 0 };
+  let state = { items: [], missingPermissions: [], doneCount: 0, settings: { autoAdvance: true } };
   let searchResults = [];
   let busy = false;
 
@@ -91,7 +91,12 @@ export function setup(ctx) {
   // the search box keeps its text and focus across refreshes.
   const root = el('div', { class: 'pl-root' });
   const nextButton = el('button', { class: 'pl-btn pl-btn-primary', text: 'Queue empty' });
-  const head = el('div', { class: 'pl-head' }, [el('div', { class: 'pl-title', text: 'Playlist' }), nextButton]);
+  const autoButton = el('button', {
+    class: 'pl-btn',
+    title: 'Jump to the next character in the queue after you send a message',
+    onclick: () => mutate('playlist:settings', { autoAdvance: !autoAdvanceOn() }),
+  });
+  const head = el('div', { class: 'pl-head' }, [el('div', { class: 'pl-title', text: 'Playlist' }), autoButton, nextButton]);
   const warnBox = el('div');
   const searchInput = el('input', { type: 'search', placeholder: 'Add a character…' });
   const searchWrap = el('div', { class: 'pl-search' }, [searchInput]);
@@ -122,6 +127,10 @@ export function setup(ctx) {
     } catch {
       window.location.assign(path);
     }
+  }
+
+  function autoAdvanceOn() {
+    return !(state.settings && state.settings.autoAdvance === false);
   }
 
   function nextItem() {
@@ -223,6 +232,10 @@ export function setup(ctx) {
   }
 
   function render() {
+    const autoOn = autoAdvanceOn();
+    autoButton.textContent = 'Auto-next ' + (autoOn ? 'on' : 'off');
+    autoButton.classList.toggle('pl-btn-primary', autoOn);
+
     const next = nextItem();
     nextButton.textContent = next ? 'Next up: ' + (next.nickname || next.name) : 'Queue empty';
     nextButton.disabled = !next || busy;
@@ -257,6 +270,28 @@ export function setup(ctx) {
     }
   }
 
+  let advanceTimer = null;
+
+  // After you send in a queued character's chat, move to the next card in the
+  // queue so a rotation can be worked through without back-navigation. The
+  // reply keeps generating server-side and is waiting when you come back.
+  async function advanceFrom(chatId) {
+    if (busy) return;
+    busy = true;
+    try {
+      const res = await ask('playlist:advance', { chatId });
+      if (res.state) state = res.state;
+      render();
+      if (res.next) {
+        if (ctx.toast && ctx.toast.info) ctx.toast.info('Next up: ' + displayLabel(res.next));
+        if (res.next.chatId) navigate('/chat/' + res.next.chatId);
+        else await startChat(res.next);
+      }
+    } catch { /* switching is best-effort */ } finally {
+      busy = false;
+    }
+  }
+
   async function mutate(type, payload) {
     if (busy) return;
     busy = true;
@@ -286,6 +321,16 @@ export function setup(ctx) {
     }, 220);
   });
 
+  const unsubSent = ctx.events.on('MESSAGE_SENT', (payload) => {
+    if (!autoAdvanceOn()) return;
+    if (!payload || !payload.chatId) return;
+    const message = payload.message;
+    if (!message || message.is_user !== true) return;
+    if ((state.items || []).length < 2) return;
+    clearTimeout(advanceTimer);
+    advanceTimer = setTimeout(() => { advanceFrom(payload.chatId); }, 900);
+  });
+
   const unsub = ctx.onBackendMessage((payload) => {
     if (!payload || !payload.requestId) return;
     const waiter = pending.get(payload.requestId);
@@ -310,6 +355,8 @@ export function setup(ctx) {
 
   return () => {
     clearTimeout(debounce);
+    clearTimeout(advanceTimer);
+    unsubSent();
     for (const [, waiter] of pending) waiter.reject(new Error('Extension unloaded'));
     pending.clear();
     unsubActivate();
